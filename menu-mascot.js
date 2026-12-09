@@ -15,8 +15,8 @@ const CONFIG = {
 
   // Telefon: pozycja i rozmiar (gdy szerokość ekranu <= mobileBreakpointPx)
   mobileBreakpointPx: 768,
-  mobileSizePx: 96,             // Rozmiar maskotki na telefonie (px)
-  mobileOffsetPx: 6,           // Odstęp od lewej i górnej krawędzi ekranu (px)
+  mobileSizePx: 90,             // Rozmiar maskotki na telefonie (px)
+  mobileOffsetPx: -6,           // Odstęp od lewej i górnej krawędzi ekranu (px)
   mobileZIndex: 1000,
 
   // Obracanie palcem (telefon / tablet)
