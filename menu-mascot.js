@@ -13,6 +13,15 @@ const CONFIG = {
   invertPitch: false,
   trackingRadiusPx: 650,
 
+  // Sterowanie palcem na telefonie / tablecie
+  touchDragEnabled: true,
+  touchDragRadiusPx: 170,       // Zasięg złapania dotyku wokół środka widgetu
+  touchMaxYawDeg: 75,           // Maksymalny obrót lewo/prawo palcem
+  touchMaxPitchDeg: 40,         // Maksymalne pochylenie góra/dół palcem
+  touchSensitivityPx: 140,      // Ile pikseli przesunięcia palca daje pełny wychył
+  touchReturnOnRelease: true,   // Czy po puszczeniu palca głowa wraca na środek
+  touchTapMaxMovePx: 10,        // Maksymalny ruch palca uznawany za zwykły "tap" na rózgę
+
   // Pełny obrót 360° przy przejściu między sekcjami (#home <-> #contact)
   spinOnSectionChange: true,
   spinDurationSec: 0.9,
@@ -76,10 +85,23 @@ function initMascotWidget() {
   const maxYawLeft = THREE.MathUtils.degToRad(CONFIG.maxYawLeftDeg);
   const maxYawRight = THREE.MathUtils.degToRad(CONFIG.maxYawRightDeg);
   const maxPitch = THREE.MathUtils.degToRad(CONFIG.maxPitchDeg);
+  const touchMaxYaw = THREE.MathUtils.degToRad(CONFIG.touchMaxYawDeg);
+  const touchMaxPitch = THREE.MathUtils.degToRad(CONFIG.touchMaxPitchDeg);
   const hornMaxAngle = THREE.MathUtils.degToRad(CONFIG.hornSwingDeg);
 
   const pointer = { x: 0, y: 0 };
   const current = { yaw: 0, pitch: 0 };
+
+  // Stan przeciągania palcem na dotyku
+  const touchDrag = {
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    movedDistance: 0,
+    yawOffset: 0,
+    pitchOffset: 0
+  };
 
   let scrollProgress = 0;
 
@@ -128,6 +150,14 @@ function initMascotWidget() {
   const resetPointer = () => {
     pointer.x = 0;
     pointer.y = 0;
+  };
+
+  const getWidgetCenter = () => {
+    const rect = container.getBoundingClientRect();
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2
+    };
   };
 
   const sections = document.querySelectorAll('main > section');
@@ -219,28 +249,85 @@ function initMascotWidget() {
     }
   );
 
+  // Śledzenie kursora tylko dla myszy / pióra (bez dotyku na telefonie)
   window.addEventListener('pointermove', (e) => {
-    const rect = container.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
+    if (e.pointerType === 'touch') {
+      if (!touchDrag.active || e.pointerId !== touchDrag.pointerId) return;
 
-    const dx = e.clientX - centerX;
-    const dy = e.clientY - centerY;
+      const dx = e.clientX - touchDrag.startX;
+      const dy = e.clientY - touchDrag.startY;
+      touchDrag.movedDistance = Math.hypot(dx, dy);
+
+      const yawSign = CONFIG.invertYaw ? -1 : 1;
+      const pitchSign = CONFIG.invertPitch ? -1 : 1;
+
+      const normX = THREE.MathUtils.clamp(dx / CONFIG.touchSensitivityPx, -1.5, 1.5);
+      const normY = THREE.MathUtils.clamp(dy / CONFIG.touchSensitivityPx, -1.5, 1.5);
+
+      touchDrag.yawOffset = THREE.MathUtils.clamp(
+        normX * touchMaxYaw * yawSign,
+        -touchMaxYaw,
+        touchMaxYaw
+      );
+      touchDrag.pitchOffset = THREE.MathUtils.clamp(
+        normY * touchMaxPitch * pitchSign,
+        -touchMaxPitch,
+        touchMaxPitch
+      );
+      return;
+    }
+
+    const center = getWidgetCenter();
+    const dx = e.clientX - center.x;
+    const dy = e.clientY - center.y;
 
     pointer.x = THREE.MathUtils.clamp(dx / CONFIG.trackingRadiusPx, -1, 1);
     pointer.y = THREE.MathUtils.clamp(-dy / CONFIG.trackingRadiusPx, -1, 1);
   });
 
   window.addEventListener('pointerdown', (e) => {
-    const rect = container.getBoundingClientRect();
-    const centerX = rect.left + rect.width / 2;
-    const centerY = rect.top + rect.height / 2;
-    const dist = Math.hypot(e.clientX - centerX, e.clientY - centerY);
+    const center = getWidgetCenter();
+    const dist = Math.hypot(e.clientX - center.x, e.clientY - center.y);
+
+    if (e.pointerType === 'touch') {
+      if (CONFIG.touchDragEnabled && dist <= CONFIG.touchDragRadiusPx) {
+        touchDrag.active = true;
+        touchDrag.pointerId = e.pointerId;
+        touchDrag.startX = e.clientX;
+        touchDrag.startY = e.clientY;
+        touchDrag.movedDistance = 0;
+      }
+      return;
+    }
 
     if (dist <= CONFIG.hornTapRadiusPx) {
       triggerHornAnim();
     }
   });
+
+  const finishTouchInteraction = (e) => {
+    if (e.pointerType !== 'touch') return;
+    if (!touchDrag.active || e.pointerId !== touchDrag.pointerId) return;
+
+    const center = getWidgetCenter();
+    const dist = Math.hypot(e.clientX - center.x, e.clientY - center.y);
+
+    // Krótki tap bez przeciągania odpala animację rózgi
+    if (touchDrag.movedDistance <= CONFIG.touchTapMaxMovePx && dist <= CONFIG.hornTapRadiusPx) {
+      triggerHornAnim();
+    }
+
+    touchDrag.active = false;
+    touchDrag.pointerId = null;
+
+    if (CONFIG.touchReturnOnRelease) {
+      touchDrag.yawOffset = 0;
+      touchDrag.pitchOffset = 0;
+    }
+  };
+
+  window.addEventListener('pointerup', finishTouchInteraction);
+  window.addEventListener('pointercancel', finishTouchInteraction);
 
   window.addEventListener('scroll', updateScrollProgress, { passive: true });
   updateScrollProgress();
@@ -318,8 +405,8 @@ function initMascotWidget() {
     current.pitch = THREE.MathUtils.lerp(current.pitch, targetPitch, CONFIG.smoothness);
 
     const continuousScrollAngle = scrollProgress * Math.PI * 2 * CONFIG.continuousScrollSpins;
-    pivot.rotation.y = current.yaw + spinState.totalOffset + continuousScrollAngle;
-    pivot.rotation.x = current.pitch;
+    pivot.rotation.y = current.yaw + spinState.totalOffset + continuousScrollAngle + touchDrag.yawOffset;
+    pivot.rotation.x = current.pitch + touchDrag.pitchOffset;
 
     renderer.render(scene, camera);
   }
