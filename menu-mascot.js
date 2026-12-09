@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const CONFIG = {
   containerId: 'mascot-widget',
-  modelUrl: './str_wiskus.glb',
+  modelUrl: './glowa.glb',
   desiredHeight: 1.8,
   maxYawLeftDeg: 52,
   maxYawRightDeg: 35,
@@ -14,13 +14,14 @@ const CONFIG = {
   trackingRadiusPx: 650,
 
   // Sterowanie palcem na telefonie / tablecie
+  mobileBreakpointPx: 768,
   touchDragEnabled: true,
-  touchDragRadiusPx: 170,       // Zasięg złapania dotyku wokół środka widgetu
+  touchDragRadiusPx: 140,       // Zasięg złapania dotyku wokół środka widgetu
   touchMaxYawDeg: 75,           // Maksymalny obrót lewo/prawo palcem
   touchMaxPitchDeg: 40,         // Maksymalne pochylenie góra/dół palcem
-  touchSensitivityPx: 140,      // Ile pikseli przesunięcia palca daje pełny wychył
-  touchReturnOnRelease: true,   // Czy po puszczeniu palca głowa wraca na środek
-  touchTapMaxMovePx: 10,        // Maksymalny ruch palca uznawany za zwykły "tap" na rózgę
+  touchSensitivityPx: 95,       // Ile pikseli przesunięcia palca daje pełny wychył
+  touchReturnOnRelease: true,   // Po puszczeniu palca głowa wraca płynnie na środek
+  touchTapMaxMovePx: 14,        // Maksymalny ruch palca uznawany za zwykły "tap" na rózgę
 
   // Pełny obrót 360° przy przejściu między sekcjami (#home <-> #contact)
   spinOnSectionChange: true,
@@ -31,7 +32,7 @@ const CONFIG = {
   // Dwuczęściowa rózga kuchenna: dokładne dopasowanie nazw ("raczka" i "rozga")
   handleNameMatches: ['raczka'],
   wireNameMatches: ['rozga'],
-  hornTapRadiusPx: 150,
+  hornTapRadiusPx: 130,
   hornAnimDurationSec: 0.7,
   hornSwingDeg: 34,
   hornWiggles: 3
@@ -46,9 +47,11 @@ function initMascotWidget() {
 
   const scene = new THREE.Scene();
 
+  const isMobileViewport = () => window.innerWidth <= CONFIG.mobileBreakpointPx;
+
   const getSize = () => ({
-    width: container.clientWidth || 220,
-    height: container.clientHeight || 220
+    width: container.clientWidth || (isMobileViewport() ? 140 : 220),
+    height: container.clientHeight || (isMobileViewport() ? 140 : 220)
   });
 
   const initialSize = getSize();
@@ -92,15 +95,16 @@ function initMascotWidget() {
   const pointer = { x: 0, y: 0 };
   const current = { yaw: 0, pitch: 0 };
 
-  // Stan przeciągania palcem na dotyku
-  const touchDrag = {
+  const touchState = {
     active: false,
     pointerId: null,
     startX: 0,
     startY: 0,
     movedDistance: 0,
-    yawOffset: 0,
-    pitchOffset: 0
+    targetYaw: 0,
+    targetPitch: 0,
+    currentYaw: 0,
+    currentPitch: 0
   };
 
   let scrollProgress = 0;
@@ -156,7 +160,8 @@ function initMascotWidget() {
     const rect = container.getBoundingClientRect();
     return {
       x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2
+      y: rect.top + rect.height / 2,
+      radius: Math.max(rect.width, rect.height) * 0.75
     };
   };
 
@@ -249,31 +254,38 @@ function initMascotWidget() {
     }
   );
 
-  // Śledzenie kursora tylko dla myszy / pióra (bez dotyku na telefonie)
+  const handleTouchMove = (clientX, clientY, pointerId = null) => {
+    if (!touchState.active) return;
+    if (pointerId !== null && touchState.pointerId !== null && pointerId !== touchState.pointerId) {
+      return;
+    }
+
+    const dx = clientX - touchState.startX;
+    const dy = clientY - touchState.startY;
+    touchState.movedDistance = Math.hypot(dx, dy);
+
+    const yawSign = CONFIG.invertYaw ? -1 : 1;
+    const pitchSign = CONFIG.invertPitch ? -1 : 1;
+
+    const normX = THREE.MathUtils.clamp(dx / CONFIG.touchSensitivityPx, -1.5, 1.5);
+    const normY = THREE.MathUtils.clamp(dy / CONFIG.touchSensitivityPx, -1.5, 1.5);
+
+    // Przesunięcie palca w lewo (dx < 0) -> obrót w lewo; w górę (dy < 0) -> pochylenie w górę
+    touchState.targetYaw = THREE.MathUtils.clamp(
+      normX * touchMaxYaw * yawSign,
+      -touchMaxYaw,
+      touchMaxYaw
+    );
+    touchState.targetPitch = THREE.MathUtils.clamp(
+      normY * touchMaxPitch * pitchSign,
+      -touchMaxPitch,
+      touchMaxPitch
+    );
+  };
+
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') {
-      if (!touchDrag.active || e.pointerId !== touchDrag.pointerId) return;
-
-      const dx = e.clientX - touchDrag.startX;
-      const dy = e.clientY - touchDrag.startY;
-      touchDrag.movedDistance = Math.hypot(dx, dy);
-
-      const yawSign = CONFIG.invertYaw ? -1 : 1;
-      const pitchSign = CONFIG.invertPitch ? -1 : 1;
-
-      const normX = THREE.MathUtils.clamp(dx / CONFIG.touchSensitivityPx, -1.5, 1.5);
-      const normY = THREE.MathUtils.clamp(dy / CONFIG.touchSensitivityPx, -1.5, 1.5);
-
-      touchDrag.yawOffset = THREE.MathUtils.clamp(
-        normX * touchMaxYaw * yawSign,
-        -touchMaxYaw,
-        touchMaxYaw
-      );
-      touchDrag.pitchOffset = THREE.MathUtils.clamp(
-        normY * touchMaxPitch * pitchSign,
-        -touchMaxPitch,
-        touchMaxPitch
-      );
+      handleTouchMove(e.clientX, e.clientY, e.pointerId);
       return;
     }
 
@@ -285,49 +297,90 @@ function initMascotWidget() {
     pointer.y = THREE.MathUtils.clamp(-dy / CONFIG.trackingRadiusPx, -1, 1);
   });
 
+  // Zapewnia płynny ruch palcem nawet gdy przeglądarka emuluje touchmove
+  window.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!touchState.active || !e.touches || e.touches.length === 0) return;
+      const t = e.touches[0];
+      handleTouchMove(t.clientX, t.clientY, null);
+    },
+    { passive: true }
+  );
+
   window.addEventListener('pointerdown', (e) => {
     const center = getWidgetCenter();
     const dist = Math.hypot(e.clientX - center.x, e.clientY - center.y);
+    const hitRadius = Math.max(CONFIG.touchDragRadiusPx, center.radius);
 
     if (e.pointerType === 'touch') {
-      if (CONFIG.touchDragEnabled && dist <= CONFIG.touchDragRadiusPx) {
-        touchDrag.active = true;
-        touchDrag.pointerId = e.pointerId;
-        touchDrag.startX = e.clientX;
-        touchDrag.startY = e.clientY;
-        touchDrag.movedDistance = 0;
+      if (CONFIG.touchDragEnabled && dist <= hitRadius) {
+        touchState.active = true;
+        touchState.pointerId = e.pointerId;
+        touchState.startX = e.clientX;
+        touchState.startY = e.clientY;
+        touchState.movedDistance = 0;
       }
       return;
     }
 
-    if (dist <= CONFIG.hornTapRadiusPx) {
+    if (dist <= Math.max(CONFIG.hornTapRadiusPx, center.radius)) {
       triggerHornAnim();
     }
   });
 
-  const finishTouchInteraction = (e) => {
-    if (e.pointerType !== 'touch') return;
-    if (!touchDrag.active || e.pointerId !== touchDrag.pointerId) return;
+  const finishTouchInteraction = (clientX, clientY, pointerId = null) => {
+    if (!touchState.active) return;
+    if (pointerId !== null && touchState.pointerId !== null && pointerId !== touchState.pointerId) {
+      return;
+    }
 
     const center = getWidgetCenter();
-    const dist = Math.hypot(e.clientX - center.x, e.clientY - center.y);
+    const dist = Math.hypot(clientX - center.x, clientY - center.y);
+    const tapRadius = Math.max(CONFIG.hornTapRadiusPx, center.radius);
 
-    // Krótki tap bez przeciągania odpala animację rózgi
-    if (touchDrag.movedDistance <= CONFIG.touchTapMaxMovePx && dist <= CONFIG.hornTapRadiusPx) {
+    if (touchState.movedDistance <= CONFIG.touchTapMaxMovePx && dist <= tapRadius) {
       triggerHornAnim();
     }
 
-    touchDrag.active = false;
-    touchDrag.pointerId = null;
+    touchState.active = false;
+    touchState.pointerId = null;
 
     if (CONFIG.touchReturnOnRelease) {
-      touchDrag.yawOffset = 0;
-      touchDrag.pitchOffset = 0;
+      touchState.targetYaw = 0;
+      touchState.targetPitch = 0;
     }
   };
 
-  window.addEventListener('pointerup', finishTouchInteraction);
-  window.addEventListener('pointercancel', finishTouchInteraction);
+  window.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') {
+      finishTouchInteraction(e.clientX, e.clientY, e.pointerId);
+    }
+  });
+
+  window.addEventListener('pointercancel', (e) => {
+    if (e.pointerType === 'touch') {
+      finishTouchInteraction(e.clientX, e.clientY, e.pointerId);
+    }
+  });
+
+  window.addEventListener(
+    'touchend',
+    (e) => {
+      if (!touchState.active) return;
+      const t = (e.changedTouches && e.changedTouches[0]) || null;
+      if (t) {
+        finishTouchInteraction(t.clientX, t.clientY, null);
+      } else {
+        touchState.active = false;
+        if (CONFIG.touchReturnOnRelease) {
+          touchState.targetYaw = 0;
+          touchState.targetPitch = 0;
+        }
+      }
+    },
+    { passive: true }
+  );
 
   window.addEventListener('scroll', updateScrollProgress, { passive: true });
   updateScrollProgress();
@@ -404,9 +457,21 @@ function initMascotWidget() {
     current.yaw = THREE.MathUtils.lerp(current.yaw, targetYaw, CONFIG.smoothness);
     current.pitch = THREE.MathUtils.lerp(current.pitch, targetPitch, CONFIG.smoothness);
 
+    touchState.currentYaw = THREE.MathUtils.lerp(
+      touchState.currentYaw,
+      touchState.targetYaw,
+      0.14
+    );
+    touchState.currentPitch = THREE.MathUtils.lerp(
+      touchState.currentPitch,
+      touchState.targetPitch,
+      0.14
+    );
+
     const continuousScrollAngle = scrollProgress * Math.PI * 2 * CONFIG.continuousScrollSpins;
-    pivot.rotation.y = current.yaw + spinState.totalOffset + continuousScrollAngle + touchDrag.yawOffset;
-    pivot.rotation.x = current.pitch + touchDrag.pitchOffset;
+    pivot.rotation.y =
+      current.yaw + spinState.totalOffset + continuousScrollAngle + touchState.currentYaw;
+    pivot.rotation.x = current.pitch + touchState.currentPitch;
 
     renderer.render(scene, camera);
   }
